@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Real-time solar | SunPower Web Monitor</title>
+  <link rel="stylesheet" href="/telemetry/dashboard.css">
+  <script type="module" src="/telemetry/realtime.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="sun" aria-hidden="true">☀</span> SunPower Web Monitor</div>
+    <nav aria-label="Dashboards">
+      <a href="/solar_dashboard.html">Live raw</a>
+      <a href="/solar_realtime.html" aria-current="page">Real-time</a>
+      <a href="/solar_historical.html">History</a>
+    </nav>
+  </header>
+  <main>
+    <section class="page-heading">
+      <div><h1>Real-time solar</h1><p id="collection" role="status">Loading collector readings…</p></div>
+      <button type="button" id="refresh">Refresh readings</button>
+    </section>
+    <p id="error" class="notice" role="alert" hidden></p>
+    <section aria-labelledby="overview"><h2 id="overview">Power performance</h2><div class="stats" id="power"></div></section>
+    <section aria-labelledby="quality"><h2 id="quality">Production validation</h2><div class="stats" id="validation"></div></section>
+    <div class="charts">
+      <section aria-labelledby="voltage"><h2 id="voltage">System voltage</h2><div class="stats" id="volts"></div></section>
+      <section aria-labelledby="factor"><h2 id="factor">Power factor</h2><div class="stats" id="factors"></div></section>
+    </div>
+    <section aria-labelledby="panels-title">
+      <h2 id="panels-title">Inverter panels</h2>
+      <div class="inverter-grid" id="inverters"></div>
+    </section>
+    <section class="card chart-card" aria-labelledby="system">
+      <h2 id="system">System information</h2><dl id="details"></dl>
+    </section>
+  </main>
+</body>
+</html>

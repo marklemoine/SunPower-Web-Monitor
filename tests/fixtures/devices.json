@@ -1,0 +1,28 @@
+{
+  "result": "succeed",
+  "devices": [
+    {"DEVICE_TYPE": "PVS", "SERIAL": "FIXTURE-PVS", "SWVER": "fixture"},
+    {
+      "TYPE": "PVS5-METER-P", "DEVICE_TYPE": "Power Meter", "SERIAL": "FIXTURE-P",
+      "subtype": "GROSS_PRODUCTION_SITE", "p_3phsum_kw": "0",
+      "net_ltea_3phsum_kwh": "30.6", "DATATIME": "2026,12,20,18,46,14"
+    },
+    {
+      "TYPE": "PVS5-METER-C", "DEVICE_TYPE": "Power Meter", "SERIAL": "FIXTURE-C",
+      "subtype": "NET_CONSUMPTION_LOADSIDE", "p_3phsum_kw": "-2.0522", "tot_pf_rto": "-0.974",
+      "v1n_v": "122.8433", "v2n_v": "123.2479", "DATATIME": "2026,12,20,18,46,14"
+    },
+    {
+      "TYPE": "SOLARBRIDGE", "DEVICE_TYPE": "Inverter", "SERIAL": "FIXTURE-I2",
+      "p_3phsum_kw": "0", "vln_3phavg_v": "247.37", "p_mppt1_kw": "0.0125",
+      "v_mppt1_v": "35.95", "i_mppt1_a": "4.58", "t_htsnk_degc": "30",
+      "ltea_3phsum_kwh": "12", "DATATIME": "2026,12,20,18,45,30",
+      "CURTIME": "2026,12,20,18,46,15"
+    },
+    {
+      "TYPE": "SOLARBRIDGE", "DEVICE_TYPE": "Inverter", "SERIAL": "FIXTURE-I1",
+      "p_3phsum_kw": "0.1875", "vln_3phavg_v": "bad", "i_3phsum_a": "0.66",
+      "DATATIME": "2026,12,20,18,46,00", "CURTIME": "2026,12,20,18,46,16"
+    }
+  ]
+}

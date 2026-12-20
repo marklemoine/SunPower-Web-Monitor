@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*-journal
+.sunpower/
+sunpower-history.json
+sunpower-private*.json
+.env
+raw-poll-*.json
+sunpower-collector-credential.clixml

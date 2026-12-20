@@ -106,13 +106,29 @@ def run_history(config_path):
 
     from collector import Collector, CollectorBusy
     from history_config import ConfigError, load_config
+    from history_views import register_views
 
     def stop_service(signum, frame):
         raise SystemExit(0)
 
     try:
-        config = load_config(config_path)
+        read_only = os.environ.get('SUNPOWER_READ_ONLY') == '1'
+        config = load_config(config_path, require_credentials=not read_only)
         signal.signal(signal.SIGTERM, stop_service)
+        register_views(app, config)
+        if read_only:
+            from contextlib import closing
+            from history_storage import connect, read_status
+
+            def history_status():
+                with closing(connect(config.database, read_only=True)) as db:
+                    return dict(read_status(db, config), state="read_only", timezone=config.timezone,
+                                poll_interval_seconds=config.poll_seconds,
+                                expected_inverter_count=config.expected_inverters)
+
+            app.add_url_rule('/api/v1/status', 'history_status', history_status)
+            app.run(host=config.bind, port=config.port, debug=False, use_reloader=False)
+            return
         with Collector(config) as collector:
             app.add_url_rule('/api/v1/status', 'history_status', collector.status)
             app.run(host=config.bind, port=config.port, debug=False, use_reloader=False)

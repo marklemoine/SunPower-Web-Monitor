@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solar history | SunPower Web Monitor</title>
+  <link rel="stylesheet" href="/telemetry/dashboard.css">
+  <script type="module" src="/telemetry/history.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="sun" aria-hidden="true">☀</span> SunPower Web Monitor</div>
+    <nav aria-label="Dashboards">
+      <a href="/solar_dashboard.html">Live raw</a>
+      <a href="/solar_realtime.html">Real-time</a>
+      <a href="/solar_historical.html" aria-current="page">History</a>
+    </nav>
+  </header>
+  <main>
+    <section class="page-heading">
+      <div><h1>Solar history</h1><p id="range-label">Loading site timezone and recorded range…</p></div>
+      <a class="button secondary" id="system-csv" href="/api/v1/history/export">Export system CSV</a>
+    </section>
+    <form class="controls card" id="range-form">
+      <label>Range
+        <select id="range">
+          <option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option>
+          <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option>
+          <option value="today">Today</option><option value="day">Calendar day</option><option value="custom">Custom</option>
+        </select>
+      </label>
+      <label id="calendar" hidden>Site calendar day <input type="date" id="date"></label>
+      <label class="custom" hidden>Start, site time <input type="datetime-local" id="start"></label>
+      <label class="custom" hidden>End, site time <input type="datetime-local" id="end"></label>
+      <label>Energy totals
+        <select id="period"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option></select>
+      </label>
+      <button type="submit">Apply range</button>
+      <span class="muted" id="refresh-status" role="status"></span>
+    </form>
+    <p id="error" class="notice" role="alert" hidden></p>
+    <section class="stats" id="summary" aria-label="System summary" aria-live="polite"></section>
+    <div class="charts">
+      <section class="card chart-card">
+        <header><h2>System production</h2><p id="system-note">Meter and inverter power in watts</p></header>
+        <canvas id="system-chart" role="img" aria-label="Production meter and inverter power over time"></canvas>
+        <div class="legend" id="system-legend"></div>
+      </section>
+      <section class="card chart-card">
+        <header><h2 id="energy-title">Daily production energy</h2><p id="energy-note">Energy over measured intervals</p></header>
+        <canvas id="energy-chart" role="img" aria-label="Production energy by selected calendar period"></canvas>
+        <div class="legend" id="energy-legend"></div>
+      </section>
+    </div>
+    <details class="card summary-details">
+      <summary>Energy totals by period</summary>
+      <div class="table-wrap"><table aria-label="Period energy totals">
+        <thead><tr><th>Period begins</th><th>Meter counter (kWh)</th><th>Meter power (kWh)</th><th>Full array (kWh)</th><th>Counter coverage</th></tr></thead>
+        <tbody id="energy-rows"></tbody>
+      </table></div>
+    </details>
+    <section class="card panel-section">
+      <header class="section-heading">
+        <div><h2>Panel comparison</h2><p>Select up to eight inverters and a measurement.</p></div>
+        <a class="button secondary" id="panel-csv" href="/api/v1/history/export" hidden>Export panel CSV</a>
+      </header>
+      <div class="panel-controls">
+        <fieldset><legend>Inverters</legend><div id="panels" class="selection"></div></fieldset>
+        <label>Measurement <select id="metric">
+          <option value="ac_power_w">AC power</option><option value="ac_voltage_v">AC voltage</option>
+          <option value="ac_current_a">AC current</option><option value="dc_power_w">DC power</option>
+          <option value="dc_voltage_v">DC voltage</option><option value="dc_current_a">DC current</option>
+          <option value="heatsink_temp_c">Heat-sink temperature</option><option value="lifetime_energy_kwh">Lifetime energy</option>
+        </select></label>
+      </div>
+      <canvas id="panel-chart" role="img" aria-label="Selected panel measurements over time"></canvas>
+      <div class="legend" id="panel-legend"></div>
+      <div class="table-wrap"><table aria-label="Selected inverter summaries">
+        <thead><tr><th>Panel</th><th>Mean W</th><th>Peak W</th><th>Energy kWh</th><th>Coverage</th><th>Distinct AC readings</th></tr></thead>
+        <tbody id="panel-rows"></tbody>
+      </table></div>
+    </section>
+  </main>
+</body>
+</html>

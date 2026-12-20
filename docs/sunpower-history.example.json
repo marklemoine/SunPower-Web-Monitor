@@ -1,0 +1,18 @@
+{
+  "gateway": "192.0.2.10",
+  "auth_mode": "session",
+  "verify_tls": true,
+  "poll_seconds": 60,
+  "timeout_seconds": 20,
+  "timezone": "America/Los_Angeles",
+  "comma_timestamps_are_utc": false,
+  "expected_inverters": null,
+  "raw_retention_days": 30,
+  "energy_gap_seconds": null,
+  "realtime_samples": 1,
+  "realtime_window_seconds": null,
+  "realtime_freshness_seconds": null,
+  "realtime_outlier_w": null,
+  "bind": "127.0.0.1",
+  "port": 5000
+}
