@@ -100,6 +100,8 @@ Before installing, confirm your PVS firmware version using the section above.
 - **OLD firmware users:** [Installation Instructions](./docs/Installation_Old_Firmware.md)
 - **NEW firmware users:** [Installation Instructions](./docs/Installation_New_Firmware.md)
 
+The optional [SQLite telemetry collector](./docs/SQLite_Collector.md) records gateway readings in the background on Windows, Linux, or Raspberry Pi. It can run alongside an existing dashboard while you collect data for historical analysis.
+
 ---
 
 ## Dashboard Data Reporting
@@ -204,7 +206,7 @@ The Dashboard runs locally and does **not** connect to external cloud services. 
 
 ### FAQ 3. Why doesn't the Dashboard show daily kWh or past history?
 
-If you want daily kWh or historical tracking, consider the SunPower integration for Home Assistant.
+The [SQLite telemetry collector](./docs/SQLite_Collector.md) can build a local history from the time you enable it. Daily kWh and historical charts are separate from the live dashboard.
 👉 [Home Assistant SunPower Add-On](https://github.com/krbaker/hass-sunpower)
 
 ---

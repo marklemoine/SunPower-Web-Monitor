@@ -20,6 +20,8 @@ sessions = {}
 # it isn't strictly necessary, but it's harmless and helps debug other clients.
 @app.after_request
 def add_cors(resp):
+    if request.path.startswith('/api/v1/'):
+        return resp
     resp.headers['Access-Control-Allow-Origin'] = '*'
     resp.headers['Access-Control-Allow-Methods'] = 'GET,OPTIONS'
     resp.headers['Access-Control-Allow-Headers'] = 'Content-Type,Authorization'
@@ -97,6 +99,33 @@ def dashboard():
 def root():
     return "Solar proxy running. Visit /solar_dashboard.html"
 
+
+def run_history(config_path):
+    import signal
+    import sqlite3
+
+    from collector import Collector, CollectorBusy
+    from history_config import ConfigError, load_config
+
+    def stop_service(signum, frame):
+        raise SystemExit(0)
+
+    try:
+        config = load_config(config_path)
+        signal.signal(signal.SIGTERM, stop_service)
+        with Collector(config) as collector:
+            app.add_url_rule('/api/v1/status', 'history_status', collector.status)
+            app.run(host=config.bind, port=config.port, debug=False, use_reloader=False)
+    except (ConfigError, CollectorBusy) as error:
+        raise SystemExit(str(error)) from None
+    except (OSError, sqlite3.Error, ValueError):
+        raise SystemExit("Could not start the SQLite collector. Check the configuration and database location.") from None
+
+
 if __name__ == '__main__':
     # production: use systemd; development: run here
-    app.run(host='0.0.0.0', port=5000)
+    config_path = os.environ.get('SUNPOWER_CONFIG')
+    if config_path:
+        run_history(config_path)
+    else:
+        app.run(host='0.0.0.0', port=5000)
