@@ -112,7 +112,7 @@
     <div class="section-title">System Information</div>
     <div class="info-line" id="gateway"></div>
     <div class="info-line" id="ip"></div>
-    <div class="info-line" id="serial"></div>
+    <div class="info-line" id="serial" hidden></div>
     <div class="info-line" id="hwver"></div>
     <div class="info-line" id="swver"></div>
     <div class="info-line" id="state"></div>
@@ -127,6 +127,7 @@
 <script>
 const REFRESH_INTERVAL = 20 * 1000; // 20 seconds
 const params = new URLSearchParams(window.location.search);
+const showSerials = params.get('serials') === 'true';
 let stopFetch = false;
 let refreshTmrID = null;  // holds the interval ID
 
@@ -182,7 +183,7 @@ async function fetchData() {
 
   document.getElementById('updated').textContent = "Refreshing Data ...";
 
-  const IP_ADDR = getIpFromUrl("172.27.153.1");
+  const IP_ADDR = getIpFromUrl("10.0.0.14");
   const DEVICE_LIST = "/cgi-bin/dl_cgi/devices/list";
   const URL_NO_AUTH = "http://" + IP_ADDR + DEVICE_LIST;
   const URL_AUTH = buildProxyUrl();
@@ -361,7 +362,7 @@ async function fetchData() {
        <div class="panel" style="background: ${bgColor};">
         <strong style="font-size: 1.125rem; font-weight: bold;">${wattDisplay} W</strong><br/>
         Panel ${i+1}<br/>
-        S/N: ${inv.SERIAL || ''}<br/>
+        ${showSerials ? `S/N: ${inv.SERIAL || ''}<br/>` : ''}
         AC: ${vac} V<br/>
         DC: ${vdc} V / ${adc} A<br/>
         🌡️ ${tempC}°C (${tempF}°F)<br/>
@@ -381,7 +382,11 @@ async function fetchData() {
 
     document.getElementById("gateway").textContent = `Gateway: ${gateway?.MODEL || 'N/A'}`;
     document.getElementById("ip").textContent = `Gateway IP: ${params.get("ip") || "default"}`;
-    document.getElementById("serial").textContent = `S/N: ${gateway?.SERIAL || 'N/A'}`;
+    if (showSerials) {
+      const serialLine = document.getElementById("serial");
+      serialLine.textContent = `S/N: ${gateway?.SERIAL || 'N/A'}`;
+      serialLine.hidden = false;
+    }
     document.getElementById("hwver").textContent = `HW Vers: ${gateway?.HWVER || 'N/A'}`;
     document.getElementById("swver").textContent = `Firmware: ${gateway?.SWVER || 'N/A'}`;
     document.getElementById("state").textContent = `State: ${gateway?.STATE || 'N/A'}`;
