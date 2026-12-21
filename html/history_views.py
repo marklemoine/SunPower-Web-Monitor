@@ -40,14 +40,14 @@ def _system_rows(db, gateway, span):
 
 def _system_history(db, config, gateway, span, resolution):
     gap = h.gap_seconds(config)
+    poll_gap = h.collection_gap_seconds(config)
     inverter = h.Buckets(span, resolution)
     partial = h.Buckets(span, resolution)
     production = h.Buckets(span, resolution)
     comparison = h.Buckets(span, resolution)
     counts = {"successful_polls": 0, "failed_polls": 0, "partial_polls": 0, "complete_polls": 0}
-    meter = h.production_meter(h.inventory(db, gateway))
-    meter_points = {} if meter is None else {
-        row["collection_id"]: row["power_kw"] for row in h.observations(db, gateway, meter, span)
+    meter_points = {
+        row["collection_id"]: row["power_kw"] for row in h.production_observations(db, gateway, span)
         if not h.row_flag(row) and row["power_kw"] is not None
     }
     for row in _system_rows(db, gateway, span):
@@ -76,16 +76,38 @@ def _system_history(db, config, gateway, span, resolution):
     if config.expected_inverters and len(devices) == config.expected_inverters:
         extended = span.extended(gap)
         array_stream = h.full_array(
-            h.segments(h.observations(db, gateway, device, extended), "ac_power_w", gap) for device in devices
+            h.segments(h.observations(db, gateway, device, extended), "ac_power_w", gap, poll_gap=poll_gap)
+            for device in devices
         )
     array_energy = h.energy_summary(array_stream, span)
-    meter_energy = h.meter_energy(db, gateway, meter, span, gap)
+    meter_energy = h.meter_energy(db, gateway, span, gap, poll_gap)
+    lifetime = _latest_lifetime(db, gateway)
+    meter_series = production.result()
+    inverter_series = inverter.result()
     return {
         **span.info(), "resolution_seconds": resolution, "energy_gap_seconds": gap, "counts": counts,
-        "series": {"inverters": inverter.result(), "partial": partial.result(), "meter": production.result(),
+        "collection_coverage": h.collection_coverage(db, config, gateway, span), "lifetime_meter": lifetime,
+        "peak": {"meter_w": max((p["max"] for p in meter_series if p["n"]), default=None),
+                 "inverter_w": max((p["max"] for p in inverter_series if p["n"]), default=None)},
+        "series": {"inverters": inverter_series, "partial": partial.result(), "meter": meter_series,
                    "difference": comparison.result()},
         "energy": {"array": array_energy, **meter_energy},
     }
+
+
+def _latest_lifetime(db, gateway):
+    rows = db.execute(
+        """SELECT s.lifetime_energy_kwh, s.source_timestamp_utc, s.received_at_utc, s.poll_id
+           FROM polls p JOIN meter_samples s ON p.id=s.poll_id JOIN devices d ON d.id=s.device_id
+           WHERE p.gateway_id=? AND p.status='ok' AND d.device_type='PVS5-METER-P'
+             AND (s.subtype IS NULL OR s.subtype IN ('GROSS_PRODUCTION_SITE', 'GROSS_PRODUCTION'))
+           ORDER BY p.collected_at_utc DESC, p.id DESC LIMIT 2""", (gateway,),
+    ).fetchall()
+    if not rows or rows[0]["lifetime_energy_kwh"] is None or rows[0]["lifetime_energy_kwh"] < 0:
+        return None
+    if len(rows) == 2 and rows[0]["poll_id"] == rows[1]["poll_id"]:
+        return None
+    return {"kwh": rows[0]["lifetime_energy_kwh"], "at": rows[0]["source_timestamp_utc"] or rows[0]["received_at_utc"]}
 
 
 def _panel_history(db, config, gateway, span, resolution, devices, metric):
@@ -109,12 +131,13 @@ def _panel_history(db, config, gateway, span, resolution, devices, metric):
         n = sum(point["n"] for point in production)
         summary = {
             "id": device["id"], "display_index": device["display_index"], "observations": n,
+            "label": h.panel_label(device), "roof_group": device["roof_group"], "rated_watts": device["rated_watts"],
             "mean_w": sum(point["avg"] * point["n"] for point in production) / n if n else None,
             "peak_w": max((point["max"] for point in production), default=None),
-            "energy": h.panel_energy(db, gateway, device, span, gap),
+            "energy": h.panel_energy(db, gateway, device, span, gap, h.collection_gap_seconds(config)),
         }
         summaries.append(summary)
-        series.append({"id": device["id"], "label": f"Panel {device['display_index']}", "points": readings.result()})
+        series.append({"id": device["id"], "label": h.panel_label(device), "points": readings.result()})
     return {**span.info(), "series": series, "panels": summaries, "metric": metric,
             "unit": h.METRICS[metric][1], "resolution_seconds": resolution, "energy_gap_seconds": gap}
 
@@ -142,8 +165,7 @@ def _eligible(row, status, now, config):
         return False, "missing from latest successful collection" if status["status"] == "ok" else "collection failed"
     if now - h.seconds(status["collected_at_utc"]) > config.poll_seconds + 3 * config.timeout_seconds:
         return False, "collector overdue"
-    if re.search(r"\b(?:fault|error|offline)\b", " ".join(filter(None, (row["device_state"], row["state_description"]))),
-                 flags=re.IGNORECASE):
+    if _fault(row):
         return False, "reported device fault"
     quality = json.loads(row["quality_flags"])
     if quality.get("source_conflict") or quality.get("duplicate_identity"):
@@ -178,6 +200,29 @@ def _process_power(samples, threshold):
     return (mean(accepted) if accepted else None), len(accepted), rejected
 
 
+def _rolling_values(rows, poll_gap, source_start):
+    accepted = []
+    previous = None
+    for sample in rows:
+        receipt = h.seconds(sample["collected_at_utc"])
+        if previous is not None and receipt - previous > poll_gap:
+            accepted.clear()
+        previous = receipt
+        flag = h.row_flag(sample)
+        if flag == "duplicate_source":
+            continue
+        if flag or sample["ac_power_w"] is None or _fault(sample):
+            accepted.clear()
+        elif sample["source_timestamp_utc"] and h.sample_time(sample) >= source_start:
+            accepted.append(sample["ac_power_w"])
+    return accepted
+
+
+def _fault(row):
+    return re.search(r"\b(?:fault|error|offline)\b", " ".join(filter(None, (row["device_state"], row["state_description"]))),
+                     flags=re.IGNORECASE)
+
+
 def _realtime(db, config, gateway):
     now = datetime.now(timezone.utc).timestamp()
     status = db.execute(
@@ -204,7 +249,6 @@ def _realtime(db, config, gateway):
                     exact[record.get("SERIAL")] = str(record["p_3phsum_kw"])
         except (ValueError, OSError, EOFError, TypeError, AttributeError):
             pass
-    production = h.production_meter(devices)
     panels = []
     meters = []
     for device in devices:
@@ -228,21 +272,17 @@ def _realtime(db, config, gateway):
             # Follow the latest contiguous run and preserve failures or missing readings as boundaries.
             window = config.realtime_window_seconds or config.realtime_samples * config.poll_seconds
             span = h.Range(now - window, now + 1, h.site_zone(config))
-            accepted = []
-            for sample in h.observations(db, gateway, device, span):
-                flag = h.row_flag(sample)
-                if flag == "duplicate_source":
-                    continue
-                if flag or sample["ac_power_w"] is None:
-                    accepted.clear()
-                else:
-                    accepted.append(sample["ac_power_w"])
+            accepted = _rolling_values(h.observations(db, gateway, device, span), h.collection_gap_seconds(config), span.start)
             if accepted:
                 processed, processed_count, rejected = _process_power(
                     accepted[-config.realtime_samples:], config.realtime_outlier_w)
         item.update(processed_w=processed, accepted_observations=processed_count, rejected_candidates=rejected)
         panels.append(item)
-    meter = next((item for item in meters if production and item["device"]["id"] == production["id"]), None)
+    candidates = [item for item in meters if h.is_production_meter(item["device"]) and item["raw"]]
+    newest = max((item["raw"]["poll_id"] for item in candidates), default=None)
+    active = [item for item in candidates if item["raw"]["poll_id"] == newest]
+    meter = active[0] if len(active) == 1 else None
+    now_health = None if status is None else round(now - h.seconds(status["collected_at_utc"]), 1)
     valid = [item["processed_w"] for item in panels if item["eligible"] and item["processed_w"] is not None]
     array = sum(valid) if valid else None
     # The raw snapshot remains inspectable when names and powers are present but
@@ -252,13 +292,17 @@ def _realtime(db, config, gateway):
                 and not item["flags"].get("duplicate_identity") and not item["flags"].get("source_conflict")]
     meter_kw = meter["raw"].get("power_kw") if meter else None
     meter_w = meter_kw * 1000 if meter_kw is not None else None
-    selected = meter_w if meter is not None and meter["eligible"] else None
+    selected = meter_w if meter is not None and meter["eligible"] and meter_w is not None and meter_w >= 0 else None
     source = "production_meter" if selected is not None else None
     if selected is None and array is not None and len(valid) == config.expected_inverters:
         selected, source = array, "inverter_sum_fallback"
     return {
-        "status": read_status(db, config), "last_poll": dict(status) if status else None, "panels": panels,
+        "status": dict(read_status(db, config), timezone=config.timezone), "last_poll": dict(status) if status else None,
+        "panels": panels,
+        "collector_health": "waiting" if status is None else "overdue" if now_health > config.poll_seconds + 3 * config.timeout_seconds
+        else "collecting" if status["status"] == "ok" else "latest poll failed",
         "production": {"watts": selected, "source": source, "meter_w": meter_w, "inverter_w": array,
+                       "meter_device_id": meter["device"]["id"] if meter else None,
                        "valid_inverters": len(valid), "expected_inverters": config.expected_inverters,
                        "snapshot_inverter_w": sum(snapshot) if snapshot else None,
                        "snapshot_reporting_inverters": len(snapshot),
@@ -271,8 +315,9 @@ def _realtime(db, config, gateway):
     }
 
 
-def _csv_rows(db, gateway, span, devices):
-    yield ["utc_timestamp", "local_timestamp", "timezone", "device_id", "series", "metric", "value", "unit", "quality"]
+def _csv_rows(db, config, gateway, span, devices):
+    yield ["utc_timestamp", "local_timestamp", "timezone", "device_id", "series", "metric", "value", "unit",
+           "quality", "interval_end_utc"]
     if devices:
         for device in devices:
             for row in h.observations(db, gateway, device, span):
@@ -284,14 +329,13 @@ def _csv_rows(db, gateway, span, devices):
                     prefix = [h.iso(stamp), h.to_datetime(stamp).astimezone(span.zone).isoformat(), span.zone.key,
                               device["id"], f"Panel {device['display_index']}"]
                     if flag:
-                        yield [*prefix, "", "", "", flag]
+                        yield [*prefix, "", "", "", flag, ""]
                     else:
                         for field, (_, unit) in h.METRICS.items():
-                            yield [*prefix, field, row[field], unit, row["quality_flags"]]
+                            yield [*prefix, field, row[field], unit, row["quality_flags"], ""]
         return
-    meter = h.production_meter(h.inventory(db, gateway))
-    meter_by_poll = {} if meter is None else {
-        row["collection_id"]: row["power_kw"] for row in h.observations(db, gateway, meter, span)
+    meter_by_poll = {
+        row["collection_id"]: row["power_kw"] for row in h.production_observations(db, gateway, span)
         if not h.row_flag(row) and row["power_kw"] is not None
     }
     for row in _system_rows(db, gateway, span):
@@ -299,9 +343,19 @@ def _csv_rows(db, gateway, span, devices):
         prefix = [stamp, h.to_datetime(h.seconds(stamp)).astimezone(span.zone).isoformat(), span.zone.key, ""]
         if row["changed_count"] or row["status"] != "ok" or row["inverter_sum_w"] is None:
             yield [*prefix, "inverter_sum", "ac_power_w", row["inverter_sum_w"], "W",
-                   row["quality_flags"] or row["error_category"] or ""]
+                   row["quality_flags"] or row["error_category"] or "", ""]
         if row["id"] in meter_by_poll:
-            yield [*prefix, "production_meter", "power_kw", meter_by_poll[row["id"]], "kW", ""]
+            yield [*prefix, "production_meter", "power_kw", meter_by_poll[row["id"]], "kW", "", ""]
+    coverage = h.collection_coverage(db, config, gateway, span)
+    records = h.meter_energy(db, gateway, span, h.gap_seconds(config), h.collection_gap_seconds(config))
+    for gap in coverage["gaps"]:
+        stamp = gap["start"]
+        yield [stamp, h.to_datetime(h.seconds(stamp)).astimezone(span.zone).isoformat(), span.zone.key, "",
+               "collector", "gap_seconds", gap["seconds"], "s", "missing", gap["end"]]
+    for item in records["recovered"]["intervals"]:
+        stamp = item["start"]
+        yield [stamp, h.to_datetime(h.seconds(stamp)).astimezone(span.zone).isoformat(), span.zone.key, "",
+               "production_meter", "recovered_counter_delta", item["kwh"], "kWh", item["reason"], item["end"]]
 
 
 def register_views(app, config):
@@ -372,7 +426,7 @@ def register_views(app, config):
                 with closing(connect(config.database, read_only=True)) as reader:
                     output = io.StringIO()
                     writer = csv.writer(output)
-                    for row in _csv_rows(reader, gateway, span, selected):
+                    for row in _csv_rows(reader, config, gateway, span, selected):
                         writer.writerow(row)
                         if output.tell() >= 32768:
                             yield output.getvalue()

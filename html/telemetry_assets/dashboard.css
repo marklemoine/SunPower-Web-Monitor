@@ -50,6 +50,7 @@ input, select { min-height: 36px; max-width: 100%; padding: 5px 8px; border: 1px
 .controls .muted { font-size: .8rem; margin-left: auto; align-self: center; }
 .notice { color: var(--error); background: #fff3e9; border: 1px solid #ecc8b3; border-radius: 7px; margin: 12px 0; padding: 9px 13px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 13px; }
+#summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .stat { padding: 12px 14px; min-width: 0; }
 .stat p { font-size: .84rem; }
 .stat strong { display: block; margin: 3px 0; font-size: 1.55rem; line-height: 1.18; font-variant-numeric: tabular-nums; }
@@ -62,6 +63,10 @@ canvas { display: block; width: 100%; height: 222px; }
 .legend i { width: 14px; height: 4px; border-radius: 2px; }
 .panel-section, .summary-details, main > .chart-card { margin-top: 12px; padding: 13px 14px; }
 .summary-details > summary { cursor: pointer; font-weight: 650; font-size: .86rem; }
+.detail-note { margin: 7px 0; font-size: .83rem; }
+.panel-days { margin-top: 10px; }
+.panel-days summary { cursor: pointer; font-weight: 650; font-size: .86rem; }
+.panel-serial { display: block; color: var(--muted); font-size: .74rem; }
 .panel-controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 9px 0 6px; }
 .panel-controls fieldset { min-width: 0; flex: 1 1 310px; border: none; margin: 0; padding: 0; }
 legend { font-size: .82rem; font-weight: 650; margin-bottom: 4px; }
@@ -74,7 +79,7 @@ table { border-collapse: collapse; width: 100%; font-size: .84rem; font-variant-
 th, td { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 th { color: var(--muted); font-weight: 650; }
 tbody tr:last-child td { border: 0; }
-.inverter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 10px; }
+.inverter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); align-items: start; gap: 10px; }
 .inverter { padding: 12px; }
 .inverter h3 { margin: 0 0 6px; font-size: 1rem; }
 .inverter h3 a { color: var(--teal); }
@@ -83,10 +88,12 @@ tbody tr:last-child td { border: 0; }
 .inverter strong { display: inline-block; margin: 3px 0; font-size: 1.4rem; }
 .inverter .fault { color: var(--error); font-weight: 650; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; }
+.inverter dl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px; }
 dt { font-weight: 650; }
 dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 790px) {
   .charts { grid-template-columns: 1fr; }
+  #summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main { padding: 19px 13px 28px; }
   .topbar { padding: 8px 13px; }
 }

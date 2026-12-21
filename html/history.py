@@ -4,8 +4,10 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from itertools import groupby
 from zoneinfo import ZoneInfo
 
+from solar_window import daylight_intervals
 from telemetry import utc_string
 
 
@@ -96,17 +98,49 @@ def gateway_id(db, config):
 
 
 def inventory(db, gateway, kind=None):
+    metadata = db.execute("SELECT 1 FROM sqlite_schema WHERE name='panel_metadata' AND type='table'").fetchone()
+    details = ("m.name, m.roof_group, m.orientation, m.rated_watts, m.display_order"
+               if metadata else "NULL AS name, NULL AS roof_group, NULL AS orientation, NULL AS rated_watts, NULL AS display_order")
+    join = "LEFT JOIN panel_metadata m ON m.device_id=d.id" if metadata else ""
     return [dict(row) for row in db.execute(
-        """SELECT id, kind, serial, display_index, model, device_type, subtype, first_seen_utc, last_seen_utc
-           FROM devices WHERE gateway_id=? AND (? IS NULL OR kind=?) ORDER BY kind, display_index""",
+        f"""SELECT d.id, d.kind, d.serial, d.display_index, d.model, d.device_type, d.subtype, d.first_seen_utc,
+            d.last_seen_utc, {details} FROM devices d {join}
+            WHERE d.gateway_id=? AND (? IS NULL OR d.kind=?)
+            ORDER BY d.kind, COALESCE(display_order, d.display_index), d.display_index""",
         (gateway, kind, kind),
     )]
 
 
+def is_production_meter(device):
+    return (device["kind"] == "meter" and device["device_type"] == "PVS5-METER-P"
+            and device["subtype"] in (None, "GROSS_PRODUCTION_SITE", "GROSS_PRODUCTION"))
+
+
+def panel_label(device):
+    return device["name"] or f"Panel {device['display_index']}"
+
+
 def production_meter(devices):
-    candidates = [d for d in devices if d["kind"] == "meter" and d["device_type"] == "PVS5-METER-P"
-                  and d["subtype"] in (None, "GROSS_PRODUCTION_SITE", "GROSS_PRODUCTION")]
+    candidates = [d for d in devices if is_production_meter(d)]
     return candidates[0] if len(candidates) == 1 else None
+
+
+def production_observations(db, gateway, span):
+    rows = db.execute(
+        """SELECT p.id AS collection_id, p.collected_at_utc, p.status, p.error_category, s.*
+           FROM polls p LEFT JOIN meter_samples s ON s.poll_id=p.id
+                AND s.device_id IN (SELECT id FROM devices WHERE gateway_id=? AND kind='meter'
+                                    AND device_type='PVS5-METER-P')
+                AND (s.subtype IS NULL OR s.subtype IN ('GROSS_PRODUCTION_SITE', 'GROSS_PRODUCTION'))
+           WHERE p.gateway_id=? AND p.collected_at_utc>=? AND p.collected_at_utc<?
+           ORDER BY p.collected_at_utc, p.id""", (gateway, gateway, iso(span.start), iso(span.end)),
+    )
+    for _, group in groupby(rows, key=lambda row: row["collection_id"]):
+        first = next(group)
+        if next(group, None) is None:
+            yield first
+        else:
+            yield dict(first, status="ambiguous", device_id=None)
 
 
 def observations(db, gateway, device, span):
@@ -121,6 +155,8 @@ def observations(db, gateway, device, span):
 
 
 def row_flag(row):
+    if row["status"] == "ambiguous":
+        return "ambiguous_meter"
     if row["status"] != "ok":
         return "collection_failure"
     if row["device_id"] is None:
@@ -151,15 +187,24 @@ class Segment:
         return (self.first + self.last) / 2 * (self.end - self.start) / 3_600_000
 
 
-def segments(rows, field, gap, *, counter=False, scale=1):
+def segments(rows, field, gap, *, counter=False, scale=1, poll_gap=None):
     previous = None
     last_source_seen = None
+    last_receipt = None
+    last_device = None
     for row in rows:
+        receipt = seconds(row["collected_at_utc"])
+        if last_receipt is not None and receipt - last_receipt > (poll_gap if poll_gap is not None else gap):
+            previous = None
+        last_receipt = receipt
+        if row["device_id"] is not None and row["device_id"] != last_device:
+            previous = last_source_seen = None
+            last_device = row["device_id"]
         flag = row_flag(row)
         if flag == "duplicate_source":
             continue
         value = row[field]
-        if flag or value is None:
+        if flag or value is None or (counter and value < 0):
             previous = None
             continue
         stamp = sample_time(row)
@@ -220,16 +265,121 @@ def gap_seconds(config):
     return config.energy_gap_seconds or config.poll_seconds * 2.5
 
 
-def meter_energy(db, gateway, meter, span, gap):
-    if meter is None:
-        return {"counter": energy_summary((), span), "integrated": energy_summary((), span)}
+def collection_gap_seconds(config):
+    return config.collection_gap_seconds or config.poll_seconds * 2.5
+
+
+def _counter_ledger(rows, span, gap, poll_gap, recovered, issues):
+    previous = None
+    previous_device = None
+    last_receipt = None
+    interrupted = False
+    for row in rows:
+        receipt = seconds(row["collected_at_utc"])
+        in_range = span.start <= receipt < span.end
+        if last_receipt is not None and receipt - last_receipt > poll_gap:
+            interrupted = True
+        last_receipt = receipt
+        flag = row_flag(row)
+        if flag in ("collection_failure", "missing"):
+            interrupted = True
+            continue
+        device = row["device_id"]
+        if device is not None and device != previous_device:
+            if previous_device is not None and in_range:
+                issues["replacements"] += 1
+            previous_device = device
+            previous = None
+        value = row["lifetime_energy_kwh"]
+        if flag == "duplicate_source" and value is not None and value >= 0:
+            continue
+        if flag or value is None or value < 0 or not row["source_timestamp_utc"]:
+            if in_range:
+                issues["invalid_readings"] += 1
+            previous = None
+            continue
+        stamp = sample_time(row)
+        if previous is not None:
+            earlier, prior = previous
+            delta = value - prior
+            if stamp <= earlier or delta < 0:
+                if in_range:
+                    issues["counter_resets" if delta < 0 else "clock_regressions"] += 1
+            elif interrupted or stamp - earlier > gap:
+                # The endpoints identify total energy across the gap, with no hourly or daily allocation.
+                if span.start <= earlier and stamp < span.end:
+                    recovered.append({"start": iso(earlier), "end": iso(stamp), "kwh": delta,
+                                      "reason": "collection_gap" if interrupted else "meter_source_gap",
+                                      "crosses_site_day": to_datetime(earlier).astimezone(span.zone).date()
+                                      != to_datetime(stamp).astimezone(span.zone).date()})
+            else:
+                watts = delta * 3_600_000 / (stamp - earlier)
+                if math.isfinite(watts):
+                    yield Segment(earlier, stamp, watts, watts)
+        previous = (stamp, value)
+        interrupted = False
+
+
+def meter_energy(db, gateway, span, gap, poll_gap):
     extended = span.extended(gap)
+    recovered = []
+    issues = defaultdict(int, {"counter_resets": 0, "replacements": 0, "invalid_readings": 0, "clock_regressions": 0})
+    counter = energy_summary(_counter_ledger(production_observations(db, gateway, extended), span, gap, poll_gap,
+                                             recovered, issues), span)
     return {
-        "counter": energy_summary(segments(observations(db, gateway, meter, extended), "lifetime_energy_kwh", gap,
-                                           counter=True), span),
-        "integrated": energy_summary(segments(observations(db, gateway, meter, extended), "power_kw", gap,
-                                              scale=1000), span),
+        "counter": counter,
+        "integrated": energy_summary(segments(production_observations(db, gateway, extended), "power_kw", gap,
+                                              scale=1000, poll_gap=poll_gap), span),
+        "recovered": {"kwh": sum(item["kwh"] for item in recovered) if recovered else None,
+                      "interval_count": len(recovered), "intervals": recovered[:200]},
+        "counter_quality": dict(issues),
     }
+
+
+def collection_coverage(db, config, gateway, span):
+    gap = collection_gap_seconds(config)
+    before = db.execute(
+        """SELECT collected_at_utc FROM polls WHERE gateway_id=? AND status='ok' AND collected_at_utc<?
+           ORDER BY collected_at_utc DESC, id DESC LIMIT 1""", (gateway, iso(span.start)),
+    ).fetchone()
+    query_start = before["collected_at_utc"] if before else iso(span.start)
+    rows = db.execute(
+        """SELECT collected_at_utc, status FROM polls WHERE gateway_id=? AND collected_at_utc>=?
+           AND collected_at_utc<? ORDER BY collected_at_utc, id""", (gateway, query_start, iso(span.end + gap)),
+    )
+    observed, gaps = [], []
+    previous = None
+    failures = 0
+    for row in rows:
+        stamp = seconds(row["collected_at_utc"])
+        if row["status"] != "ok":
+            failures += 1
+            continue
+        if previous is not None:
+            left, right = max(previous, span.start), min(stamp, span.end)
+            if right > left:
+                if not failures and stamp - previous <= gap:
+                    if observed and observed[-1][1] == left:
+                        observed[-1] = observed[-1][0], right
+                    else:
+                        observed.append((left, right))
+                else:
+                    gaps.append({"start": iso(previous), "end": iso(stamp), "seconds": stamp - previous,
+                                 "failed_polls": failures})
+        previous, failures = stamp, 0
+    effective_end = min(span.end, datetime.now(timezone.utc).timestamp())
+    if previous is not None and effective_end - previous > gap and effective_end > span.start:
+        gaps.append({"start": iso(previous), "end": iso(effective_end), "seconds": effective_end - previous,
+                     "failed_polls": failures, "no_resumption_in_range": True})
+    monitor_seconds = sum(end - start for start, end in observed)
+    daylight = daylight_observed = None
+    if config.latitude is not None and config.longitude is not None:
+        intervals = list(daylight_intervals(span.start, span.end, config.latitude, config.longitude))
+        daylight = sum(end - start for start, end in intervals)
+        daylight_observed = sum(max(0, min(b, y) - max(a, x)) for a, b in observed for x, y in intervals)
+    return {"requested_seconds": span.seconds, "observed_seconds": monitor_seconds, "daylight_seconds": daylight,
+            "daylight_observed_seconds": daylight_observed,
+            "gap_threshold_seconds": gap, "gap_count": len(gaps), "gaps": gaps[:200]}
 
 
 class Buckets:
@@ -271,9 +421,9 @@ def resolution_seconds(span, requested, poll_interval):
     return max(minimum, value)
 
 
-def panel_energy(db, gateway, device, span, gap):
+def panel_energy(db, gateway, device, span, gap, poll_gap=None):
     extended = span.extended(gap)
     counter = energy_summary(segments(observations(db, gateway, device, extended), "lifetime_energy_kwh",
-                                      gap, counter=True), span)
-    power = energy_summary(segments(observations(db, gateway, device, extended), "ac_power_w", gap), span)
+                                      gap, counter=True, poll_gap=poll_gap), span)
+    power = energy_summary(segments(observations(db, gateway, device, extended), "ac_power_w", gap, poll_gap=poll_gap), span)
     return {"counter": counter, "integrated": power}

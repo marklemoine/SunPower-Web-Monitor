@@ -66,6 +66,8 @@ For pre-authentication firmware, set `auth_mode` to `none` and launch the same P
 | `data_dir` | Optional absolute data directory outside `html/`. Defaults to `%LOCALAPPDATA%\SunPowerWebMonitor` on Windows and `~/.local/share/sunpower-web-monitor` on Linux (or under `XDG_DATA_HOME`). |
 | `raw_retention_days` | Defaults to 30. Use `null` to keep raw responses indefinitely. Poll metadata and normalized history are retained. |
 | `energy_gap_seconds` | Maximum interval bridged by the history energy calculation. The default is 2.5 times `poll_seconds`. Explicit missing records and failed polls interrupt integration. |
+| `collection_gap_seconds` | Receipt-time threshold for detecting collector gaps and resetting rolling windows. Defaults to 2.5 polling intervals. Explicit poll failures interrupt monitored coverage. |
+| `latitude`, `longitude` | Optional decimal site coordinates, with longitude positive east. Configure both to calculate approximate daylight coverage locally. [NOAA solar position equations](https://www.gml.noaa.gov/grad/solcalc/solareqns.PDF) |
 | `realtime_samples`, `realtime_window_seconds` | Default to one observation and no smoothing. A configured multi-sample window uses distinct observations and restarts at a missing or failed sample. |
 | `realtime_freshness_seconds`, `realtime_outlier_w` | Optional device age and AC power limits. Both default to `null`. Without an age limit, the production tile uses a newly observed source timestamp from the latest successful poll. At least five samples are required when enabling outlier rejection, so a sustained step can be accepted. |
 | `bind`, `port` | The opt-in server defaults to `127.0.0.1:5000`. Use a free port such as `5001` to run alongside an existing legacy proxy. Binding to a LAN address exposes the legacy proxy as well as collector status. Use loopback unless LAN access is required and appropriate network controls are in place. |
@@ -78,9 +80,11 @@ Run one collector per gateway under a single local service account, using one co
 
 Open `/solar_historical.html` on the collector port for system power, daily, weekly and monthly energy, panel comparison, electrical and temperature drilldown, and CSV export. The system overview shows acquisition-aligned meter and inverter power. An inverter sum containing only repeated device observations is skipped. Panel plots use verified device time where available and receipt time with an uncertainty flag otherwise. Plotted buckets show mean and min/max; blank spans and red marks indicate gaps. CSV retains individual observations and their quality metadata. Exports are limited to 250,000 rows, with up to eight selected panels.
 
-Energy uses positive or zero deltas of a verified cumulative counter when available. Integrated power is shown separately, and the full-array estimate only covers the intersection of valid intervals for the expected inverter inventory. Historical queries use normalized readings, including genuine zero and unusually high or low observations, with repeat and conflict handling by source timestamp. Daily boundaries use the configured site timezone, including DST transitions. The source of the headline energy and the percentage of the selected time covered by it appear next to the number.
+Energy uses positive or zero deltas of a verified cumulative counter when available. Integrated power is shown separately, and the full-array estimate only covers the intersection of valid intervals for the expected inverter inventory. Historical queries use normalized readings, including genuine zero and unusually high or low observations, with repeat and conflict handling by source timestamp. Daily boundaries use the configured site timezone, including DST transitions.
 
-Open `/solar_realtime.html` for the current production source, independent meter and inverter readings, voltages, power factors and panel details. The collector can identify a production meter, but requires evidence about CT provisioning and flow direction before deriving household consumption or grid import/export. Candidate smoothing and outlier settings are opt-in. Real-time thresholds can be selected after replaying measured daylight, ramps and nighttime readings.
+The collector can stop overnight or at other times. History shades gaps between successful polling sessions, displays coverage for the whole range and for approximate daylight if coordinates are configured, and keeps unobserved power blank. A nondecreasing counter with verified timestamps on the same production meter can recover a total between observations. The recovery ledger and system CSV list the endpoints and delta. Both endpoints must fall inside the selected range. Recovered totals stay outside the hour, day, week and month estimates. Counter resets, meter replacements, invalid readings and ambiguous overlaps break the counter chain. A reset that happened entirely out of view and left a higher reading cannot be detected from the endpoints alone.
+
+Open `/solar_realtime.html` for the current production source, collector health, independent meter and inverter readings, voltages, power factors and panel details. The collector can identify a production meter, but requires evidence about CT provisioning and flow direction before deriving household consumption or grid import/export. Candidate smoothing and outlier settings are opt-in. Explicit failures, unavailable readings and extended collection gaps restart the rolling window.
 
 Generate a Markdown or JSON report from the local SQLite database. Analysis needs no PVS credentials. The default window is the last 24 hours, and `--start` and `--end` accept ISO timestamps. A site calendar day can be selected with `--day`. Use a report window of up to 31 days.
 
@@ -89,6 +93,15 @@ python html/analyze_telemetry.py --config <private-config.json> --output telemet
 ~~~
 
 The report shows cadence, repeat rates, signed CT readings by phase, device comparisons, energy and storage estimates. Its peer-relative flags are exploratory. Thermal correlation and production-profile similarity can help decide what to investigate, while differences in orientation, shade and provisioning require independent confirmation. The local status endpoint shows whether collection is active. A read-only instance can be launched with `SUNPOWER_READ_ONLY=1` and a different bind port, for example to inspect a copied database without creating a gateway client.
+
+### Optional roof groups and panel labels
+
+Set panel metadata from the local command line after starting the updated collector once. The list command includes the inverter serials for matching physical devices. The set command updates fields on the existing inverter, while `--clear` removes an optional field. Names, groups, orientation, rated watts and display order persist across restarts. The historical view can filter by roof group and compare selected group peers. Peer comparisons use observed mean AC power and normalize by rated watts when all compared panels have ratings. Confirm the physical roof assignment before recording it.
+
+~~~text
+python html/panel_metadata.py --config <private-config.json> list
+python html/panel_metadata.py --config <private-config.json> set <serial> --name "West 1" --roof-group "West roof" --orientation SW --rated-watts 400 --display-order 1
+~~~
 
 ## Optional automatic start on Windows
 
@@ -104,6 +117,8 @@ Register to enable automatic start. Use the removal script when you no longer wa
 ## Database, backups and cadence
 
 The collector creates and versions `telemetry.sqlite3` automatically. Place the database on a local disk. Back up by stopping the collector and copying the database plus any remaining matching SQLite WAL and SHM files together. Restore while the collector is stopped. Keep raw exports private because the gateway payload includes device identifiers.
+
+Schema version 3 adds an optional `panel_metadata` table keyed to the stable inverter ID. Upgrading preserves polls, payloads, device identities, and normalized samples in the existing database. The dashboard and analyzer can read older snapshots, and the metadata editor requires the migration.
 
 Export one retained raw poll to a new file:
 
@@ -148,6 +163,8 @@ On native Windows, a live collection and restart produced three successful polls
 
 Run the collector tests with `python -m unittest discover -s tests -v`. The automated suite was run on Windows. Linux and Raspberry Pi smoke tests and a live pre-authentication gateway test are pending. The pre-authentication HTTP path was exercised with a simulated gateway.
 
-The historical and real-time screens were also exercised in Chromium using an isolated synthetic database. The screens and CSV loaded without any PVS access. [Overview screenshot](screenshots/solar_history_overview.png) · [Panel temperature and weekly energy screenshot](screenshots/solar_history_panel_temperature.png)
+Phase B passed 28 automated tests on Windows. The live migration was verified against a backup of 388 poll rows, including the exact stored raw payloads and all associated normalized readings. The collector resumed writing to the same database after restart.
+
+The historical and real-time screens were also exercised in Chromium using an isolated synthetic database. Checks covered Yesterday, recovered energy, roof groups, temperature, CSV, mobile layout, and a reported hardware fault. [Historical overview](screenshots/solar_history_overview.png) · [Panel comparison](screenshots/solar_history_panel_temperature.png) · [Real-time overview](screenshots/solar_realtime_overview.png) · [Live telemetry report](Telemetry_Analysis_Report.md)
 
 A separate 30-day benchmark used 43,200 polls and 950,400 inverter rows across 22 panels. The synthetic database occupied 396 MB, including 2.2 KB of stored raw bytes per poll. On this Windows machine, the 1-day system query took 0.24 s and the 30-day query took 6.07 s. Two-panel queries took 0.12 s and 2.78 s respectively. The largest system response in these runs was about 600 KB.

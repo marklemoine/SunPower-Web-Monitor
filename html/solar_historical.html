@@ -26,7 +26,8 @@
         <select id="range">
           <option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option>
           <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option>
-          <option value="today">Today</option><option value="day">Calendar day</option><option value="custom">Custom</option>
+          <option value="today">Today</option><option value="yesterday">Yesterday</option>
+          <option value="day">Calendar day</option><option value="custom">Custom</option>
         </select>
       </label>
       <label id="calendar" hidden>Site calendar day <input type="date" id="date"></label>
@@ -59,12 +60,21 @@
         <tbody id="energy-rows"></tbody>
       </table></div>
     </details>
+    <details class="card summary-details" id="gap-details">
+      <summary id="gap-title">Collection gaps and counter recovery</summary>
+      <p id="gap-note" class="detail-note"></p>
+      <div class="table-wrap"><table aria-label="Unobserved collection and counter recovery intervals">
+        <thead><tr><th>Type</th><th>Beginning</th><th>End</th><th>Length</th><th>Recovered kWh</th></tr></thead>
+        <tbody id="gap-rows"></tbody>
+      </table></div>
+    </details>
     <section class="card panel-section">
       <header class="section-heading">
         <div><h2>Panel comparison</h2><p>Select up to eight inverters and a measurement.</p></div>
         <a class="button secondary" id="panel-csv" href="/api/v1/history/export" hidden>Export panel CSV</a>
       </header>
       <div class="panel-controls">
+        <label>Roof group <select id="roof-group"><option value="">All panels</option></select></label>
         <fieldset><legend>Inverters</legend><div id="panels" class="selection"></div></fieldset>
         <label>Measurement <select id="metric">
           <option value="ac_power_w">AC power</option><option value="ac_voltage_v">AC voltage</option>
@@ -76,9 +86,15 @@
       <canvas id="panel-chart" role="img" aria-label="Selected panel measurements over time"></canvas>
       <div class="legend" id="panel-legend"></div>
       <div class="table-wrap"><table aria-label="Selected inverter summaries">
-        <thead><tr><th>Panel</th><th>Mean W</th><th>Peak W</th><th>Energy kWh</th><th>Coverage</th><th>Distinct AC readings</th></tr></thead>
+        <thead><tr><th>Panel</th><th>Mean W</th><th>Peak W</th><th>Energy kWh</th><th>Coverage</th><th>Vs. selected roof peers</th></tr></thead>
         <tbody id="panel-rows"></tbody>
       </table></div>
+      <details class="panel-days">
+        <summary>Daily energy by panel</summary>
+        <div class="table-wrap"><table aria-label="Daily energy by inverter">
+          <thead id="panel-day-header"></thead><tbody id="panel-day-rows"></tbody>
+        </table></div>
+      </details>
     </section>
   </main>
 </body>

@@ -11,11 +11,14 @@ function attributes(node, pairs) {
 function render(data) {
   const {production, status, panels, meters} = data;
   const zone = status.timezone || "UTC";
-  const meter = meters.find(m => m.device.device_type === "PVS5-METER-P");
+  const meter = meters.find(m => m.device.id === production.meter_device_id);
   const ct = meters.find(m => m.device.device_type === "PVS5-METER-C");
   const last = status.last_success?.collected_at_utc;
+  const health = {collecting: "Collector active", overdue: "Collector overdue", waiting: "Waiting for first poll",
+    "latest poll failed": "Latest poll failed"}[data.collector_health];
   $("collection").textContent = (last ? "Last successful collection " + timestamp(last, zone) : "Waiting for telemetry") +
-    (status.last_poll?.error_category ? " · Latest poll failed (" + status.last_poll.error_category + ")" : "");
+    " · " + health +
+    (status.last_poll?.error_category ? " (" + status.last_poll.error_category + ")" : "");
   const source = {production_meter: "Production meter", inverter_sum_fallback: "Full inverter sum fallback"}[production.source];
   $("power").replaceChildren(
     stat("Solar output", watts(production.watts), source || "No eligible complete source", true),
@@ -39,17 +42,22 @@ function render(data) {
   );
   $("factors").replaceChildren(...[[meter, "Production"], [ct, "Consumption CT"]].map(([source, label]) =>
     stat(label, source?.raw.power_factor == null ? "—" : format(source.raw.power_factor * 100) + "%", "Signed meter ratio")));
+  const openPanels = new Set([...$("inverters").querySelectorAll("details[open]")].map(details => details.dataset.device));
   $("inverters").replaceChildren(...panels.map(panel => {
     const {raw, device} = panel;
     const node = element("article", "", "card inverter");
     const heading = element("h3");
-    const link = element("a", "Panel " + device.display_index);
+    const link = element("a", device.name || "Panel " + device.display_index);
     link.href = "/solar_historical.html?panel=" + device.id;
     heading.append(link);
     const details = element("details");
+    details.dataset.device = device.id;
+    details.open = openPanels.has(String(device.id));
     const values = element("dl");
     attributes(values, [
       ["Serial", device.serial], ["Model", device.model], ["Raw AC", format(raw.ac_power_w) + " W"],
+      ["Roof group", device.roof_group], ["Orientation", device.orientation],
+      ["Rated power", device.rated_watts == null ? null : format(device.rated_watts) + " W"],
       ["Gateway AC value (kW)", panel.latest_payload_ac_kw],
       ["Device time", raw.source_timestamp_raw], ["Age", format(panel.measurement_age_seconds) + " s"],
       ["Accepted readings", String(panel.accepted_observations)], ["Suspected anomalies", String(panel.rejected_candidates)],
@@ -57,7 +65,9 @@ function render(data) {
     ]);
     details.append(element("summary", "Raw reading and device details"), values);
     const state = raw.state_description || raw.device_state;
-    node.append(heading, element("strong", format(panel.processed_w) + " W"),
+    node.append(heading);
+    if (device.roof_group) node.append(element("p", device.roof_group));
+    node.append(element("strong", format(panel.processed_w) + " W"),
       element("p", panel.freshness, panel.eligible ? "" : "fault"),
       element("p", "AC " + volts(raw.ac_voltage_v) + " · DC " + volts(raw.dc_voltage_v) + " / " + format(raw.dc_current_a) + " A"),
       element("p", "Heat sink " + format(raw.heatsink_temp_c) + " °C"),

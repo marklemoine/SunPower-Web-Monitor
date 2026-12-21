@@ -64,7 +64,7 @@ export function chart(canvas) {
   const ctx = canvas.getContext("2d");
   const draw = () => {
     if (!settings) return;
-    const {series, start, end, unit, zone, gapSeconds, labels} = settings;
+    const {series, start, end, unit, zone, gapSeconds, labels, gaps = []} = settings;
     const {width, height} = canvas.getBoundingClientRect();
     if (!width || !height) return;
     const pixel = window.devicePixelRatio || 1;
@@ -81,6 +81,12 @@ export function chart(canvas) {
     const yMax = Math.max(yMin + increment, Math.ceil(high / increment) * increment);
     const x = stamp => left + (Number(stamp) - start) / Math.max(1, end - start) * (right - left);
     const y = value => bottom - (value - yMin) / (yMax - yMin) * (bottom - top);
+    const bands = gaps.map(gap => [Date.parse(gap.start), Date.parse(gap.end)]);
+    ctx.fillStyle = "#f9ece6";
+    for (const [from, to] of bands) {
+      const begin = Math.max(start, from), finish = Math.min(end, to);
+      if (finish > begin) ctx.fillRect(x(begin), top, x(finish) - x(begin), bottom - top);
+    }
     ctx.font = "11px Segoe UI, sans-serif";
     ctx.fillStyle = "#536474";
     ctx.fillText(unit, 7, 12);
@@ -139,7 +145,8 @@ export function chart(canvas) {
           ctx.beginPath(); ctx.moveTo(at, y(point.min)); ctx.lineTo(at, y(point.max)); ctx.stroke();
         }
         ctx.globalAlpha = 1;
-        if (previous && head - previous.tail <= gapSeconds * 1000) {
+        const crossedGap = previous && bands.some(([from, to]) => from < head && to > previous.tail);
+        if (previous && !crossedGap && head - previous.tail <= gapSeconds * 1000) {
           ctx.setLineDash(line.dashed ? [4, 4] : []);
           ctx.beginPath(); ctx.moveTo(x(previous.location), y(previous.value)); ctx.lineTo(at, y(point.avg)); ctx.stroke();
           ctx.setLineDash([]);

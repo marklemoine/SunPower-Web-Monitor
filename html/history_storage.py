@@ -151,6 +151,19 @@ CREATE TABLE storage_daily (
 PRAGMA user_version = 2;
 COMMIT;
 """
+_PANEL_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE panel_metadata (
+    device_id INTEGER PRIMARY KEY REFERENCES devices(id),
+    name TEXT,
+    roof_group TEXT,
+    orientation TEXT,
+    rated_watts INTEGER CHECK (rated_watts > 0),
+    display_order INTEGER CHECK (display_order > 0)
+);
+PRAGMA user_version = 3;
+COMMIT;
+"""
 
 
 def connect(path, read_only=False):
@@ -165,7 +178,7 @@ def initialize(config):
     config.data_dir.mkdir(parents=True, exist_ok=True)
     with closing(connect(config.database)) as connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2):
+        if version not in (0, 1, 2, 3):
             raise ValueError("unsupported telemetry database version")
         if version == 0 and connection.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone():
             raise ValueError("refusing to initialize a nonempty unversioned database")
@@ -174,6 +187,8 @@ def initialize(config):
             connection.executescript(_SCHEMA)
         if version < 2:
             connection.executescript(_STORAGE_SCHEMA)
+        if version < 3:
+            connection.executescript(_PANEL_SCHEMA)
         with connection:
             connection.execute(
                 "INSERT INTO app_metadata VALUES ('timezone', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

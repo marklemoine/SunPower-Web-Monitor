@@ -36,6 +36,9 @@ class HistoryConfig:
     expected_inverters: int | None = None
     raw_retention_days: int | None = 30
     energy_gap_seconds: int | None = None
+    collection_gap_seconds: int | None = None
+    latitude: float | None = None
+    longitude: float | None = None
     realtime_samples: int = 1
     realtime_window_seconds: int | None = None
     realtime_freshness_seconds: int | None = None
@@ -88,6 +91,13 @@ def _boolean(settings, key, default):
     return value
 
 
+def _coordinate(settings, key, limit):
+    value = settings.get(key)
+    if value is not None and (type(value) not in (int, float) or not -limit <= value <= limit):
+        raise ConfigError(f"{key} must be a number between {-limit} and {limit}")
+    return value
+
+
 def load_config(config_path, environ=None, *, require_credentials=True):
     environ = os.environ if environ is None else environ
     try:
@@ -128,6 +138,10 @@ def load_config(config_path, environ=None, *, require_credentials=True):
     realtime_outlier_w = _integer(settings, "realtime_outlier_w", 1, 10000, None, nullable=True)
     if realtime_outlier_w is not None and realtime_samples < 5:
         raise ConfigError("realtime_outlier_w requires at least five realtime_samples")
+    latitude = _coordinate(settings, "latitude", 90)
+    longitude = _coordinate(settings, "longitude", 180)
+    if (latitude is None) != (longitude is None):
+        raise ConfigError("provide both latitude and longitude for daylight coverage")
     return HistoryConfig(
         gateway=_gateway_name(settings.get("gateway")),
         data_dir=data_dir,
@@ -143,6 +157,9 @@ def load_config(config_path, environ=None, *, require_credentials=True):
         expected_inverters=_integer(settings, "expected_inverters", 1, 10000, None, nullable=True),
         raw_retention_days=_integer(settings, "raw_retention_days", 1, 36500, 30, nullable=True),
         energy_gap_seconds=_integer(settings, "energy_gap_seconds", 1, 86400, None, nullable=True),
+        collection_gap_seconds=_integer(settings, "collection_gap_seconds", 1, 86400, None, nullable=True),
+        latitude=latitude,
+        longitude=longitude,
         realtime_samples=realtime_samples,
         realtime_window_seconds=_integer(settings, "realtime_window_seconds", 1, 86400, None, nullable=True),
         realtime_freshness_seconds=_integer(settings, "realtime_freshness_seconds", 1, 86400, None, nullable=True),
